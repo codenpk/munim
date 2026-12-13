@@ -1,0 +1,5 @@
+file,language,noise,buyer_id,item_id,qty,credit_days
+kn_01.webm,kn,factory,ganesh,crate40,500,30
+hi_01.webm,hi,factory,rk,crate25,70,
+ta_01.webm,ta,factory,lakshmi,bin,180,30
+mix_01.webm,kn+en,factory,ganesh,crate40,250,15

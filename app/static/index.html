@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Munim AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#23306E;--saff:#E8890C;--amber:#B45309;--bg:#F3F5FB;--ink:#1F2430;--muted:#5B6270;--green:#0E8A55;--line:#D5DAE8}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Baloo 2',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:14px 20px;display:flex;align-items:center;gap:12px}
+header h1{margin:0;font-size:26px;font-weight:800}header h1 span{color:var(--saff)}
+header select{margin-left:auto;font:inherit;padding:6px 10px;border-radius:10px;border:0}
+nav{display:flex;gap:8px;padding:12px 20px;flex-wrap:wrap}
+nav button{font:inherit;font-weight:700;border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 18px;cursor:pointer;min-height:44px}
+nav button[aria-selected=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+main{max-width:860px;margin:0 auto;padding:0 20px 40px}
+section{display:none}section.on{display:block}
+.card{background:#fff;border-radius:18px;padding:20px;margin:14px 0}
+.mic{width:120px;height:120px;border-radius:50%;border:0;background:var(--navy);color:#fff;font:inherit;font-size:18px;font-weight:800;cursor:pointer;display:block;margin:8px auto}
+.mic.rec{background:var(--saff);animation:p 1s infinite}@keyframes p{50%{transform:scale(1.05)}}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input[type=text]{flex:1;min-width:220px;font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-height:44px}
+.btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:10px 18px;cursor:pointer;min-height:44px}
+.go{background:var(--green);color:#fff}.alt{background:#fff;border:1px solid var(--line)}.pri{background:var(--navy);color:#fff}.warn{background:var(--saff);color:#1F2430}
+.muted{color:var(--muted)}.said{font-style:italic}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700}
+.not_due{background:#E6F4EA}.reminder{background:#FCEBD3}.firm{background:#F8D3A6}.demand{background:#F2B36B}
+pre{white-space:pre-wrap;font-family:inherit;background:var(--bg);padding:14px;border-radius:12px}
+.err{color:#B42318;font-weight:700}
+</style>
+</head>
+<body>
+<header><h1>Munim <span>AI</span></h1>
+<label class="muted" for="lang" style="color:#fff;margin-left:auto">Read-back voice</label>
+<select id="lang"><option value="hi-IN">हिन्दी</option><option value="kn-IN">ಕನ್ನಡ</option><option value="ta-IN">தமிழ்</option><option value="en-IN">English</option></select>
+</header>
+<nav role="tablist">
+<button role="tab" aria-selected="true" data-tab="bill">Bill banao</button>
+<button role="tab" aria-selected="false" data-tab="gate">Gate · e-way bill</button>
+<button role="tab" aria-selected="false" data-tab="dues">Vasooli</button>
+</nav>
+<main>
+<section id="bill" class="on">
+ <div class="card">
+  <button class="mic" id="mic" aria-label="Hold to speak">Bolo</button>
+  <p class="muted" style="text-align:center">Tap, speak, tap again. Example: “Ganesh Traders ko 500 crate, 30 din credit”</p>
+  <div class="row"><input type="text" id="typed" placeholder="Or type the same thing"><button class="btn alt" id="send">Send</button></div>
+ </div>
+ <div class="card" id="result" hidden></div>
+</section>
+<section id="gate">
+ <div class="card"><h3 style="margin-top:0">Invoices ready to dispatch</h3><div id="ready"></div></div>
+ <div class="card" id="gateResult" hidden></div>
+</section>
+<section id="dues">
+ <div class="card"><h3 style="margin-top:0">Who owes you</h3><div id="dueList"></div></div>
+ <div class="card" id="letterBox" hidden></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const inr=n=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
+let last=null;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.tab));if(b.dataset.tab==='gate')loadReady();if(b.dataset.tab==='dues')loadDues();});
+function say(t){try{const u=new SpeechSynthesisUtterance(t);u.lang=$('#lang').value;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+async function api(url,opt){const r=await fetch(url,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail||j));return j;}
+
+// ---- voice ----
+let rec=null,chunks=[];
+$('#mic').onclick=async()=>{
+ if(rec&&rec.state==='recording'){rec.stop();return;}
+ const stream=await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:true,echoCancellation:true}});
+ rec=new MediaRecorder(stream);chunks=[];rec.ondataavailable=e=>chunks.push(e.data);
+ rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());$('#mic').classList.remove('rec');$('#mic').textContent='Bolo';const fd=new FormData();fd.append('audio',new Blob(chunks,{type:rec.mimeType}),'cmd.webm');runCommand(fd);};
+ rec.start();$('#mic').classList.add('rec');$('#mic').textContent='Sun raha…';
+};
+$('#send').onclick=()=>{const t=$('#typed').value.trim();if(!t)return;const fd=new FormData();fd.append('text',t);runCommand(fd);};
+async function runCommand(fd){
+ const box=$('#result');box.hidden=false;box.innerHTML='<p class="muted">Samajh raha hoon…</p>';
+ try{const r=await api('/api/command',{method:'POST',body:fd});last=r;render(r);}catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>';}
+}
+function render(r){
+ const p=r.parsed,box=$('#result');let h='<p class="said">“'+esc(p.transcript)+'”</p>';
+ if(p.unclear&&p.unclear.length)h+='<p class="err">Not clear: '+esc(p.unclear.join(', '))+'. Please say it again.</p>';
+ if(r.answer){h+='<p style="font-size:20px">'+esc(r.answer)+'</p>';say(r.answer);}
+ if(r.preview){const v=r.preview;h+='<table><tr><th>Item</th><th>Qty</th><th>Rate</th><th>GST</th></tr>'+v.lines.map(l=>'<tr><td>'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+inr(l.rate)+'</td><td>'+l.gst_rate+'%</td></tr>').join('')+'</table>';
+  h+='<p>Taxable '+inr(v.taxable)+' · GST '+inr(v.cgst+v.sgst+v.igst)+' · <b>Total '+inr(v.total)+'</b>'+(v.credit_days!=null?' · '+v.credit_days+' days credit':'')+'</p>';
+  h+='<p style="font-size:20px;font-weight:700">'+esc(p.readback)+'</p><div class="row"><button class="btn go" id="yes">Haan, bhejo</button><button class="btn alt" id="no">Badlo</button></div>';say(p.readback);}
+ if(r.error)h+='<p class="err">'+esc(r.error)+'</p>';
+ box.innerHTML=h;
+ if($('#yes'))$('#yes').onclick=confirmInvoice;if($('#no'))$('#no').onclick=()=>{box.hidden=true;};
+}
+async function confirmInvoice(){
+ const box=$('#result');
+ try{const inv=await api('/api/invoices/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parsed:last.parsed})});
+  box.innerHTML='<p><b>Invoice '+esc(inv.doc_no)+'</b> saved · '+inr(inv.total)+'</p><button class="btn pri" id="mk">Make e-way bill (Part A)</button><div id="ewbOut"></div>';
+  $('#mk').onclick=()=>makeEwb(inv.doc_no,'#ewbOut');
+ }catch(e){box.innerHTML+='<p class="err">'+esc(e.message)+'</p>';}
+}
+async function makeEwb(no,out){
+ $(out).innerHTML='<p class="muted">Filing with the GSP sandbox…</p>';
+ try{const r=await api('/api/invoices/'+encodeURIComponent(no)+'/ewb',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+  $(out).innerHTML='<p style="font-size:20px">E-way bill <b>'+esc(r.invoice.ewb_no)+'</b></p>'+(r.note?'<p class="muted">'+esc(r.note)+'</p>':'')+'<p class="muted">Vehicle number goes in at the gate tab.</p>';
+ }catch(e){$(out).innerHTML='<p class="err">'+esc(e.message)+'</p>';}
+}
+
+// ---- gate ----
+async function loadReady(){
+ const list=(await api('/api/invoices')).filter(i=>i.status==='confirmed');
+ $('#ready').innerHTML=list.length?list.map(i=>'<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><b>'+esc(i.doc_no)+'</b><span>'+inr(i.total)+'</span><span class="muted">'+(i.ewb_no?'EWB '+esc(i.ewb_no):'no e-way bill yet')+'</span>'+(i.ewb_no?'<label class="btn warn">Photo of truck<input type="file" accept="image/*" capture="environment" hidden data-no="'+esc(i.doc_no)+'"></label>':'<button class="btn pri" data-mk="'+esc(i.doc_no)+'">Make e-way bill</button>')+'</div>').join(''):'<p class="muted">Nothing waiting.</p>';
+ document.querySelectorAll('[data-mk]').forEach(b=>b.onclick=async()=>{$('#gateResult').hidden=false;$('#gateResult').innerHTML='<div id="g"></div>';await makeEwb(b.dataset.mk,'#g');loadReady();});
+ document.querySelectorAll('input[data-no]').forEach(inp=>inp.onchange=()=>readPlate(inp.dataset.no,inp.files[0]));
+}
+async function readPlate(no,file){
+ const box=$('#gateResult');box.hidden=false;box.innerHTML='<p class="muted">Reading the number plate…</p>';
+ const fd=new FormData();fd.append('photo',file);
+ try{const r=await api('/api/invoices/'+encodeURIComponent(no)+'/vehicle',{method:'POST',body:fd});
+  if(!r.valid){box.innerHTML='<p class="err">'+esc(r.readback)+'</p>'+(r.reading?'<p class="muted">'+esc(r.reading.note)+'</p>':'');return;}
+  say(r.readback);
+  box.innerHTML='<p style="font-size:28px;font-weight:800;letter-spacing:2px">'+esc(r.plate)+'</p><p class="muted">Confidence '+Math.round((r.reading?.confidence||0)*100)+'%</p><div class="row"><button class="btn go" id="pb">Haan, Part B update karo</button><button class="btn alt" onclick="this.closest(\'.card\').hidden=true">Galat hai</button></div>';
+  $('#pb').onclick=async()=>{const f=new FormData();f.append('confirm','true');f.append('plate',r.plate);
+   try{const u=await api('/api/invoices/'+encodeURIComponent(no)+'/vehicle',{method:'POST',body:f});box.innerHTML='<p style="font-size:20px">Part B updated · <b>'+esc(u.invoice.vehicle_no)+'</b></p><p class="muted">Valid up to '+esc(u.invoice.ewb_valid_upto||'—')+'</p>';loadReady();}
+   catch(e){box.innerHTML+='<p class="err">'+esc(e.message)+'</p>';}};
+ }catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>';}
+}
+
+// ---- dues ----
+async function loadDues(){
+ const d=await api('/api/dues');
+ $('#dueList').innerHTML='<table><tr><th>Customer</th><th>Unpaid</th><th>Late</th><th>Interest</th><th></th></tr>'+d.map(x=>'<tr><td>'+esc(x.buyer)+'<br><span class="muted">'+esc(x.doc_no)+'</span></td><td>'+inr(x.balance)+'</td><td><span class="tag '+x.stage+'">'+(x.days_late>0?x.days_late+' days':'not due')+'</span></td><td>'+(x.interest?inr(x.interest):'—')+'</td><td>'+(x.days_late>0?'<button class="btn alt" data-l="'+esc(x.doc_no)+'">Draft '+(x.stage==='demand'?'demand':'reminder')+'</button>':'')+'</td></tr>').join('')+'</table><p class="muted">Interest at 3× RBI Bank Rate, compounded monthly (MSMED Act s.16). Drafts only; not legal advice.</p>';
+ document.querySelectorAll('[data-l]').forEach(b=>b.onclick=async()=>{const box=$('#letterBox');box.hidden=false;box.innerHTML='<p class="muted">Drafting…</p>';
+  try{const r=await api('/api/dues/'+encodeURIComponent(b.dataset.l)+'/letter',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});box.innerHTML='<h3 style="margin-top:0">'+esc(r.stage)+' · '+esc(r.facts.buyer)+'</h3><pre>'+esc(r.letter)+'</pre><button class="btn go" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Copy</button>';}
+  catch(e){box.innerHTML='<p class="err">'+esc(e.message)+'</p>';}});
+}
+</script>
+</body>
+</html>
